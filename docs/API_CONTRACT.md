@@ -13,7 +13,9 @@ Base URL: `/api/v1` in production; the local server may mount it at the same pre
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/health` | Liveness check; no authentication |
+| GET | `/health` | Backwards-compatible liveness check; no authentication |
+| GET | `/health/live` | Process liveness check; no authentication |
+| GET | `/health/ready` | Dependency readiness; Chroma is skipped when `RAG_ENABLED=false`; `200` when ready, otherwise `503`; no secrets returned |
 
 ## Auth
 
@@ -31,6 +33,7 @@ Client Firebase SDK owns registration, email/password sign-in, Google sign-in, a
 | --- | --- | --- |
 | POST | `/chat` | SSE assistant response and conversation persistence |
 | GET | `/chat/history` | Paginated conversations for caller |
+| GET | `/chat/:id` | Read caller-owned conversation context |
 | GET | `/chat/:id/messages` | Paginated messages for a caller-owned conversation |
 | DELETE | `/chat/:id` | Delete conversation and messages |
 
@@ -42,12 +45,14 @@ Client Firebase SDK owns registration, email/password sign-in, Google sign-in, a
   "message": "Explain this error",
   "mode": "chat",
   "documentId": "optional-ready-document-id",
+  "repositoryId": "optional-repository-id-or-null",
   "model": "optional-user-selected-model",
   "temperature": 0.3
 }
 ```
 
 `mode` is an allowlisted feature enum, initially `chat`, `debug`, `explain`, `improve`, `optimize`, `refactor`, `convert`, `test`, and `document`. Document-grounded mode requires a ready, caller-owned document.
+`repositoryId` scopes retrieval to a caller-owned imported repository and is saved with the conversation. `null` clears repository scope; when omitted for an existing conversation, the saved scope is retained. Without a repository scope, retrieval excludes repository chunks.
 
 SSE event payloads:
 

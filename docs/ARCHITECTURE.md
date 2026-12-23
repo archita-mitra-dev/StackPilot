@@ -15,8 +15,8 @@ React client ── Firebase Auth ──► Firebase
      ▼                                 │
 Express API ── Firebase Admin ─────────┘
      │
-     ├── AIProvider adapter ──► OpenAI (initial provider)
-     └── RAG pipeline ──► ChromaDB + Hugging Face embeddings
+     ├── AIProvider adapter ──► Gemini / OpenRouter
+     └── optional RAG pipeline ──► authenticated, durable ChromaDB + Gemini embeddings
 ```
 
 ## Repository structure
@@ -75,9 +75,10 @@ Do not add a second custom JWT. Firebase ID tokens already provide signed identi
 1. API authenticates and validates PDF, Markdown, or TXT upload.
 2. Storage service writes to `users/{uid}/documents/{documentId}/source`.
 3. A Firestore document begins as `processing`.
-4. Loader extracts text, chunker assigns stable chunk IDs, embedder creates vectors, and vector store persists them under a user-and-document-scoped collection/metadata filter.
-5. Status becomes `ready`, or `error` with an internal logged cause.
-6. Document questions retrieve only matching `uid` and optional `documentId` chunks. If similarity thresholds produce no context, the model is not called with a fabricated context; the API returns an explicit unavailable answer.
+4. Loader extracts text, chunker creates chunks, Gemini embeds them, and Chroma persists them with user and source metadata.
+5. Repository and documentation metadata stay in Firestore; uploaded document content and vectors are retrieved from Chroma.
+6. Retrieval filters by authenticated user and either the attached document, the explicitly selected repository, or uploads and documentation when no repository is selected.
+7. Source and chunk IDs are deterministic; retries upsert the same records and remove obsolete chunks only after the replacement chunks are stored.
 
 ## Data model and indexes
 
@@ -86,7 +87,7 @@ Top-level Firestore collections remain intentionally queryable by the API while 
 | Collection | Required fields | Primary queries |
 | --- | --- | --- |
 | `users/{uid}` | profile, settings, createdAt | direct UID lookup |
-| `conversations/{id}` | uid, title, createdAt, updatedAt, messageCount | uid + updatedAt desc |
+| `conversations/{id}` | uid, title, repositoryId, createdAt, updatedAt, messageCount | uid + updatedAt desc |
 | `messages/{id}` | uid, conversationId, role, content, createdAt | uid + conversationId + createdAt asc |
 | `documents/{id}` | uid, name, type, size, storagePath, vectorNamespace, status, uploadedAt | uid + uploadedAt desc |
 | `prompts/{id}` | uid, title, content, category, createdAt, updatedAt | uid + updatedAt desc |
@@ -104,4 +105,6 @@ JSON endpoints use `{ "data": ... }` on success and `{ "error": { "code", "messa
 - File uploads have both allowlisted extension/mime checks and byte limits; filenames are never trusted.
 - Firestore and Storage rules enforce `request.auth.uid` ownership independently of the API.
 - Vector metadata always includes `uid`; retrieval must filter by it.
+- Production Chroma is a private backend dependency configured with an explicit remote URL, authentication, TLS, durable storage, and backups. Never use a loopback default in production.
+- RAG is enabled by default only for local development. Production defaults to RAG disabled; enabling it requires a remote service and must never direct traffic to a developer's loopback endpoint.
 - Logs never contain bearer tokens, provider keys, raw passwords, or full private document contents.

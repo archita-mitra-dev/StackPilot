@@ -52,15 +52,15 @@ export async function listConversations(uid, options) {
   return { items, nextCursor: ordered.length > start + size ? items.at(-1)?.id ?? null : null };
 }
 
-export async function ensureConversation(uid, conversationId, firstMessage, documentId = null) {
+export async function ensureConversation(uid, conversationId, firstMessage, documentId = null, repositoryId) {
   const database = getDb();
+  if (repositoryId) await getOwnedDocument('repositories', repositoryId, uid);
   if (conversationId) {
     const snapshot = await getOwnedDocument('conversations', conversationId, uid);
-    if (documentId && !snapshot.data().documentId) {
-      await snapshot.ref.update({ documentId, updatedAt: FieldValue.serverTimestamp() });
-    } else {
-      await snapshot.ref.update({ updatedAt: FieldValue.serverTimestamp() });
-    }
+    const updates = { updatedAt: FieldValue.serverTimestamp() };
+    if (documentId && !snapshot.data().documentId) updates.documentId = documentId;
+    if (repositoryId !== undefined) updates.repositoryId = repositoryId;
+    await snapshot.ref.update(updates);
     return snapshot.id;
   }
   const reference = database.collection('conversations').doc();
@@ -73,8 +73,13 @@ export async function ensureConversation(uid, conversationId, firstMessage, docu
     messageCount: 0,
   };
   if (documentId) data.documentId = documentId;
+  if (repositoryId) data.repositoryId = repositoryId;
   await reference.set(data);
   return reference.id;
+}
+
+export async function getConversation(uid, conversationId) {
+  return documentData(await getOwnedDocument('conversations', conversationId, uid));
 }
 
 export async function createMessage({ uid, conversationId, role, content, model, tokens }) {

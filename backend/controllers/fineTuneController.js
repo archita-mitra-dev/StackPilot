@@ -2,10 +2,11 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { spawn } from 'child_process';
 import { retrieveRelevantChunks } from '../rag/vectorStore.js';
-import { ensureConversation, createMessage } from '../services/firestoreService.js';
+import { ensureConversation, createMessage, getConversation } from '../services/firestoreService.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { AppError } from '../utils/AppError.js';
 import { logger } from '../utils/logger.js';
+import { env } from '../config/env.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const INFER_SCRIPT = path.resolve(__dirname, '../../ml/infer.py');
@@ -72,20 +73,31 @@ function runLocalInference(question, context) {
 }
 
 export const generateFineTuned = asyncHandler(async (request, response) => {
-  const { message, conversationId: requestedConversationId } = request.validated.body;
+  const { message, conversationId: requestedConversationId, repositoryId } = request.validated.body;
   const { uid } = request.user;
+  if (!env.ragEnabled && repositoryId) {
+    throw new AppError('Repository context requires RAG to be enabled.', {
+      statusCode: 503,
+      code: 'RAG_DISABLED',
+    });
+  }
 
   // 1. Ensure conversation and save user message
-  const conversationId = await ensureConversation(uid, requestedConversationId, message);
+  const conversationId = await ensureConversation(uid, requestedConversationId, message, null, repositoryId);
+  const conversation = await getConversation(uid, conversationId);
+  const activeRepositoryId = repositoryId !== undefined ? repositoryId : conversation.repositoryId || null;
+  if (!env.ragEnabled && activeRepositoryId) {
+    throw new AppError('Repository context requires RAG to be enabled.', {
+      statusCode: 503,
+      code: 'RAG_DISABLED',
+    });
+  }
   await createMessage({ uid, conversationId, role: 'user', content: message });
 
   // 2. Retrieve Grounding Context from RAG
-  let relevantChunks = [];
-  try {
-    relevantChunks = await retrieveRelevantChunks(uid, message, 4, conversationId);
-  } catch (err) {
-    logger.error('RAG retrieval failed during fine-tune inference', { error: err.message });
-  }
+  const relevantChunks = env.ragEnabled
+    ? await retrieveRelevantChunks(uid, message, 4, null, activeRepositoryId)
+    : [];
 
   const contextText = relevantChunks.length > 0
     ? relevantChunks.map(({ content, source }) => `- [${source.title}] ${content}`).join('\n')

@@ -6,11 +6,11 @@ import { ChatMessage } from '../components/chat/ChatMessage.jsx';
 import { GlowCard } from '../components/ui/GlowCard.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import { useMessages } from '../hooks/useMessages.js';
-import { streamChat } from '../services/chatService.js';
+import { getConversation, streamChat } from '../services/chatService.js';
 import { getSettings } from '../services/settingsService.js';
 import { generateFineTuned } from '../services/fineTuneService.js';
 import { uploadDocument } from '../services/documentService.js';
-import { searchStackOverflow } from '../services/knowledgeService.js';
+import { listRepositories, searchStackOverflow } from '../services/knowledgeService.js';
 
 const MODEL_OPTIONS = [
   { value: 'gemini-flash-latest', label: 'Gemini Flash', provider: 'gemini' },
@@ -45,12 +45,36 @@ export function Chat() {
   const [stackAnswers, setStackAnswers] = useState([]);
   const [stackStatus, setStackStatus] = useState('idle');
   const [stackError, setStackError] = useState('');
+  const [repositories, setRepositories] = useState([]);
+  const [repositoryId, setRepositoryId] = useState('');
+  const [repositoryScopeLoading, setRepositoryScopeLoading] = useState(true);
+  const [repositoryScopeError, setRepositoryScopeError] = useState('');
   const completedConversationRef = useRef(null);
   const pendingSourcesRef = useRef([]);
   const bottomRef = useRef(null);
   const fileInputRef = useRef(null);
   const modelRef = useRef(null);
   const hasMessages = messages.length > 0 || isStreaming;
+
+  useEffect(() => {
+    let active = true;
+    setRepositoryScopeLoading(true);
+    setRepositoryScopeError('');
+    Promise.all([
+      listRepositories(),
+      conversationId ? getConversation(conversationId) : Promise.resolve(null),
+    ]).then(([nextRepositories, conversation]) => {
+      if (!active) return;
+      setRepositories(nextRepositories);
+      const restoredRepositoryId = conversation?.repositoryId || '';
+      setRepositoryId(nextRepositories.some((repository) => repository.id === restoredRepositoryId) ? restoredRepositoryId : '');
+    }).catch((loadError) => {
+      if (active) setRepositoryScopeError(loadError.response?.data?.error?.message || loadError.message || 'Unable to load repository context.');
+    }).finally(() => {
+      if (active) setRepositoryScopeLoading(false);
+    });
+    return () => { active = false; };
+  }, [conversationId]);
 
   // Load user settings on mount for model/temperature defaults
   useEffect(() => {
@@ -116,7 +140,7 @@ export function Chat() {
   const send = async (event) => {
     event?.preventDefault();
     const message = input.trim();
-    if (!message || isStreaming) return;
+    if (!message || isStreaming || repositoryScopeLoading || repositoryScopeError) return;
     setInput('');
     setError(null);
     setStreamedContent('');
@@ -128,13 +152,13 @@ export function Chat() {
       const stackPromise = includeStackOverflow ? searchStackOverflow(message) : Promise.resolve([]);
       let nextConversationId = conversationId;
       if (currentModelInfo?.provider === 'finetuned') {
-        const responseData = await generateFineTuned({ message, conversationId });
+        const responseData = await generateFineTuned({ message, conversationId, repositoryId: repositoryId || null });
         nextConversationId = responseData.conversationId || conversationId;
         completedConversationRef.current = nextConversationId;
         pendingSourcesRef.current = responseData.sources || [];
         setSources(responseData.sources || []);
       } else {
-        await streamChat({ conversationId, message, mode: 'chat', model: selectedModel, temperature: selectedTemperature, documentId: attachedDocument?.id }, {
+        await streamChat({ conversationId, message, mode: 'chat', model: selectedModel, temperature: selectedTemperature, documentId: attachedDocument?.id, repositoryId: repositoryId || null }, {
           onToken: ({ content }) => setStreamedContent((current) => current + content),
           onDone: ({ conversationId: returnedConversationId }) => { nextConversationId = returnedConversationId || conversationId; completedConversationRef.current = nextConversationId; },
           onError: (eventError) => setError(eventError.message ?? 'Unable to complete this response.'),
@@ -269,9 +293,9 @@ export function Chat() {
         <div ref={bottomRef} />
       </div>
 
-      {error && (
+      {(error || repositoryScopeError) && (
         <p className="mb-3 rounded-xl border border-red-400/20 bg-red-400/10 px-4 py-3 text-sm text-red-200" role="alert">
-          {error}
+          {error || repositoryScopeError}
         </p>
       )}
 
@@ -301,11 +325,24 @@ export function Chat() {
             onChange={(event) => setInput(event.target.value)}
             disabled={isStreaming}
           />
-          <Button variant="icon" type="submit" aria-label="Send message" disabled={!input.trim() || isStreaming}>
+          <Button variant="icon" type="submit" aria-label="Send message" disabled={!input.trim() || isStreaming || repositoryScopeLoading || Boolean(repositoryScopeError)}>
             <ArrowUp size={18} />
           </Button>
         </form>
         {attachedDocument && <p className="px-2 pt-1 text-xs text-brand-light">Attached document: {attachedDocument.filename}</p>}
+        <label className="flex items-center gap-2 px-2 pt-2 text-xs text-text-secondary">
+          Repository context
+          <select
+            value={repositoryId}
+            onChange={(event) => setRepositoryId(event.target.value)}
+            disabled={isStreaming || repositoryScopeLoading || Boolean(repositoryScopeError)}
+            className="max-w-[min(22rem,70%)] rounded-lg border border-white/10 bg-base/70 px-2 py-1 text-xs text-text-primary outline-none focus:border-brand/60"
+          >
+            <option value="">Uploads and documentation only</option>
+            {repositories.map((repository) => <option key={repository.id} value={repository.id}>{repository.fullName}</option>)}
+          </select>
+          {repositoryScopeLoading && <LoaderCircle size={13} className="animate-spin" />}
+        </label>
         <label className="flex cursor-pointer items-center gap-2 px-2 pt-2 text-xs text-text-secondary"><input type="checkbox" checked={includeStackOverflow} onChange={(event) => setIncludeStackOverflow(event.target.checked)} /> Include Stack Overflow results {includeStackOverflow && <span className="text-accent-emerald">Enabled</span>}</label>
         <p className="px-2 pb-1 text-xs text-text-muted">
           Responses can make mistakes. Review generated code before using it.

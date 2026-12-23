@@ -1,11 +1,19 @@
 import 'dotenv/config';
 import { createApp } from './app.js';
-import { env } from './config/env.js';
+import { assertProductionConfiguration, env } from './config/env.js';
 import { logger } from './utils/logger.js';
+import { getReadiness } from './services/readinessService.js';
 
-if (env.nodeEnv === 'development') {
-  process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
-  logger.info('Strict TLS verification disabled for local development environment.');
+assertProductionConfiguration();
+
+if (env.nodeEnv === 'production') {
+  const readiness = await getReadiness();
+  if (readiness.status !== 'ready') {
+    const unavailable = Object.entries(readiness.dependencies)
+      .filter(([, dependency]) => !['ready', 'configured'].includes(dependency.status))
+      .map(([name]) => name);
+    throw new Error(`Production startup blocked; dependencies are not ready: ${unavailable.join(', ')}.`);
+  }
 }
 
 const app = createApp();

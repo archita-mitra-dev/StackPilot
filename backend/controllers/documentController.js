@@ -23,6 +23,7 @@ export const uploadDocument = asyncHandler(async (request, response) => {
   } catch (err) {
     // Clean up temporary file on error
     await fs.unlink(request.file.path).catch(console.error);
+    if (err instanceof AppError) throw err;
     throw new AppError(`Error processing document: ${err.message}`, { statusCode: 500, code: 'DOCUMENT_PROCESSING_FAILED' });
   }
 });

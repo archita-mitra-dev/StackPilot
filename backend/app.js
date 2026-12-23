@@ -16,6 +16,7 @@ import { taskRouter } from './routes/taskRoutes.js';
 import { fineTuneRouter } from './routes/fineTuneRoutes.js';
 import { AppError } from './utils/AppError.js';
 import { logger } from './utils/logger.js';
+import { getReadiness } from './services/readinessService.js';
 
 const corsOptions = {
   origin(origin, callback) {
@@ -33,7 +34,7 @@ const corsOptions = {
   allowedHeaders: ['Authorization', 'Content-Type', 'X-Request-Id'],
 };
 
-export function createApp() {
+export function createApp({ readinessCheck = getReadiness } = {}) {
   const app = express();
 
   app.disable('x-powered-by');
@@ -46,6 +47,13 @@ export function createApp() {
 
   app.get('/health', (_request, response) => {
     response.status(200).json({ data: { status: 'ok', service: 'ai-developer-copilot-api' } });
+  });
+  app.get('/health/live', (_request, response) => {
+    response.status(200).json({ data: { status: 'ok' } });
+  });
+  app.get('/health/ready', async (_request, response) => {
+    const readiness = await readinessCheck();
+    response.status(readiness.status === 'ready' ? 200 : 503).json({ data: readiness });
   });
 
   const api = express.Router();

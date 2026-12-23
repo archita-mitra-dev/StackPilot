@@ -357,7 +357,9 @@ Security measures include:
 * Vercel — Frontend
 * Render — Backend
 * Firebase — Authentication & Firestore
-* ChromaDB — Vector Storage
+* ChromaDB — Optional RAG storage (local by default; production opt-in)
+
+Production Chroma requirements, environment variables, health checks, and durable storage guidance are documented in [CHROMA_DEPLOYMENT.md](docs/CHROMA_DEPLOYMENT.md).
 
 ---
 
@@ -483,11 +485,13 @@ backend/.env
 ```
 
 ```env
+# Local development defaults; production RAG is opt-in.
 PORT=
-
+RAG_ENABLED=true
 GEMINI_API_KEY=
 OPENROUTER_API_KEY=
 GITHUB_TOKEN=
+CHROMA_URL=http://localhost:8000
 
 FIREBASE_PROJECT_ID=
 FIREBASE_CLIENT_EMAIL=
@@ -524,7 +528,7 @@ VITE_BACKEND_URL=
 | Backend              | Render                  |
 | Authentication       | Firebase Authentication |
 | Application Database | Firestore               |
-| Vector Database      | ChromaDB                |
+| Vector Database      | ChromaDB (optional RAG) |
 | LLM                  | Gemini / OpenRouter     |
 
 ---
@@ -686,3 +690,40 @@ No extra variables are needed for local inference. The backend automatically use
 # Optional: set this if you host the inference server externally
 HF_SPACE_URL=
 ```
+
+---
+
+# 📚 Local Chroma for Repository & Document RAG
+
+Local development can use a persistent Chroma service for repository and document retrieval. Gemini embeddings are used to index and search sources. In chat, select a repository to include its chunks; with no repository selected, repository chunks are excluded while other sources and attachments remain available.
+
+> 🖥️ **Local RAG is enabled by default in development.** Its Chroma data directory persists between runs; keep it outside the repository and do not delete it if you want to retain local indexes.
+
+### Run RAG Locally
+
+**Prerequisites:** Python with the `chromadb` package installed, plus a `GEMINI_API_KEY` for embeddings.
+
+**Step 1 — Install Chroma if needed:**
+```bash
+python -m pip install chromadb
+```
+
+**Step 2 — Start Chroma in a separate terminal with persistent local storage:**
+```bash
+chroma run --host 127.0.0.1 --path "$HOME/.stackpilot/chroma-data" --port 8000
+```
+
+**Step 3 — Configure `backend/.env`:**
+```env
+RAG_ENABLED=true
+CHROMA_URL=http://localhost:8000
+GEMINI_API_KEY=your_gemini_api_key
+```
+
+Then start the backend and frontend as described under Getting Started above. `GET /health/ready` reports when enabled RAG dependencies are unavailable; indexing and retrieval return errors rather than silently skipping context.
+
+### Production Behavior
+
+Production remains independent of Chroma by default (`RAG_ENABLED=false`): ordinary chat works without Chroma, but repository/document RAG context is unavailable. Production RAG must be deliberately enabled and configured with a remote authenticated Chroma service and embedding credentials; a deployed backend must not point at a developer's localhost.
+
+See [Chroma deployment and RAG configuration](docs/CHROMA_DEPLOYMENT.md) and [knowledge sources](docs/KNOWLEDGE_SOURCES.md) for details.

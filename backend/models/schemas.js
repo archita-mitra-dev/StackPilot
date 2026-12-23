@@ -18,6 +18,7 @@ export const chatRequestSchema = z.object({
     message: z.string().trim().min(1).max(20_000),
     mode: z.enum(['chat', 'debug', 'explain', 'improve', 'optimize', 'refactor', 'convert', 'test', 'document']).default('chat'),
     documentId: z.string().min(1).max(128).optional(),
+    repositoryId: z.string().min(1).max(128).nullable().optional(),
     model: z.string().trim().min(1).max(128).optional(),
     temperature: z.number().min(0).max(2).optional(),
   }).strict(),
@@ -99,6 +100,7 @@ export const fineTuneGenerateRequestSchema = z.object({
   body: z.object({
     message: z.string().trim().min(1).max(20_000),
     conversationId: z.string().min(1).max(128).optional(),
+    repositoryId: z.string().min(1).max(128).nullable().optional(),
   }).strict(),
   params: emptyObject,
   query: emptyObject,
